@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="tr" translate="no">
+<head>
+  <base href="./">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="google" content="notranslate">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Denge — diyet programı, kalori hesabı, adım takibi ve ev egzersizleri.">
+  <meta name="theme-color" content="#F4F2EC">
+
+  <!-- Ana ekrana eklenince uygulama gibi açılsın (iOS / Android) -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Denge">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="manifest" href="manifest.json">
+  <title>Denge</title>
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #F4F2EC; }
+    #splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 18px; font: 600 15px/1.2 -apple-system, system-ui, sans-serif; color: #6b6a65;
+      transition: opacity .35s cubic-bezier(0.16, 1, 0.3, 1); }
+    #splash img { width: 84px; height: 84px; border-radius: 22px; }
+    #splash.gizle { opacity: 0; pointer-events: none; }
+  </style>
+
+  <script>
+  // window.denge — Flutter'ın lib/platform/web_bridge_web.dart dosyasının bağlandığı köprü
+  (function () {
+    var ua = navigator.userAgent;
+    var isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var hasDme = typeof DeviceMotionEvent !== 'undefined';
+    var D = window.denge = {
+      isIos: isIos,
+      isStandalone: (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true,
+      motionSupported: hasDme,
+      motionNeeds: hasDme && typeof DeviceMotionEvent.requestPermission === 'function',
+      motionWasGranted: false,
+      wakeSupported: 'wakeLock' in navigator
+    };
+    try { D.motionWasGranted = localStorage.getItem('denge_motion') === '1'; } catch (e) {}
+
+    // iOS; izin, dosya seçici ve ses için "gerçek dokunuş" ister. Flutter dokunuşu
+    // pointerup'ta işler; ardından gelen touchend/click olayında bekleyen işler çalışır.
+    var pending = [];
+    var ctx = null;
+    function unlockAudio() {
+      try {
+        if (!ctx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) ctx = new AC(); }
+        if (ctx && ctx.state === 'suspended') ctx.resume();
+      } catch (e) {}
+    }
+    function onGesture() {
+      unlockAudio();
+      if (!pending.length) return;
+      var jobs = pending; pending = [];
+      jobs.forEach(function (fn) { try { fn(); } catch (e) {} });
+    }
+    window.addEventListener('touchend', onGesture, true);
+    window.addEventListener('click', onGesture, true);
+
+    // Hareket izni
+    D.motionArm = function () {
+      if (!D.motionNeeds) return Promise.resolve(D.motionSupported);
+      return new Promise(function (resolve) {
+        pending.push(function () {
+          DeviceMotionEvent.requestPermission()
+            .then(function (s) { return s === 'granted'; }, function () { return false; })
+            .then(function (ok) {
+              try { localStorage.setItem('denge_motion', ok ? '1' : '0'); } catch (e) {}
+              D.motionWasGranted = ok;
+              resolve(ok);
+            });
+        });
+      });
+    };
+
+    var listening = false, cbs = [];
+    D.motionListen = function (cb) {
+      cbs.push(cb);
+      if (listening) return;
+      listening = true;
+      window.addEventListener('devicemotion', function (e) {
+        var a = e.accelerationIncludingGravity;
+        if (!a || a.x == null) return;
+        var m = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+        for (var i = 0; i < cbs.length; i++) cbs[i](m);
+      });
+    };
+
+    // Geri sayım sesi (Web Audio) + Android'de titreşim
+    D.beep = function (hz, ms) {
+      try {
+        if (navigator.vibrate) navigator.vibrate(Math.min(ms, 200));
+        unlockAudio();
+        if (!ctx) return;
+        var t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = hz;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.3, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t); o.stop(t + ms / 1000 + 0.03);
+      } catch (e) {}
+    };
+
+    // Ekranı açık tut (yürürken adım sayımı için)
+    var lock = null, wantWake = false;
+    function acquire() {
+      return navigator.wakeLock.request('screen').then(function (l) {
+        lock = l; return true;
+      }, function () { return false; });
+    }
+    D.setWake = function (on) {
+      wantWake = on;
+      if (!on) { if (lock) { lock.release(); lock = null; } return Promise.resolve(false); }
+      if (!D.wakeSupported) return Promise.resolve(false);
+      return acquire();
+    };
+    document.addEventListener('visibilitychange', function () {
+      if (wantWake && D.wakeSupported && document.visibilityState === 'visible') acquire();
+    });
+
+    // Kalıcı depo: IndexedDB (localStorage yazmaları Chrome'da gecikmeli diske iner; kapanınca kaybolabilir)
+    var dbp = null;
+    function db() {
+      if (!dbp) dbp = new Promise(function (res, rej) {
+        var r = indexedDB.open('denge', 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore('kv'); };
+        r.onsuccess = function () { res(r.result); };
+        r.onerror = function () { rej(r.error); };
+      });
+      return dbp;
+    }
+    function tx(mode, fn) {
+      return db().then(function (d) {
+        return new Promise(function (res) {
+          var t = d.transaction('kv', mode, { durability: 'strict' });
+          var out = fn(t.objectStore('kv'));
+          t.oncomplete = function () { res(out && 'result' in out ? out.result : true); };
+          t.onerror = t.onabort = function () { res(null); };
+        });
+      }).catch(function () { return null; });
+    }
+    D.storeGet = function (k) { return tx('readonly', function (s) { return s.get(k); }).then(function (v) { return v == null || v === true ? null : String(v); }); };
+    D.storeSet = function (k, v) { return tx('readwrite', function (s) { s.put(v, k); }).then(function (r) { return r === true; }); };
+    D.storeRemove = function (k) { return tx('readwrite', function (s) { s['delete'](k); }).then(function () { return true; }); };
+    if (navigator.storage && navigator.storage.persist) { try { navigator.storage.persist(); } catch (e) {} }
+
+    // Yedek dosyası indir / seç
+    D.download = function (name, text) {
+      var url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      var a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    };
+    D.pickText = function () {
+      return new Promise(function (resolve) {
+        pending.push(function () {
+          var i = document.createElement('input');
+          i.type = 'file'; i.accept = '.json,application/json,text/plain';
+          i.onchange = function () {
+            var f = i.files && i.files[0];
+            if (!f) { resolve(null); return; }
+            var r = new FileReader();
+            r.onload = function () { resolve(String(r.result)); };
+            r.onerror = function () { resolve(null); };
+            r.readAsText(f);
+          };
+          i.click();
+        });
+      });
+    };
+
+    // Açılış ekranını ilk karede kaldır; yüklenen dosyaları çevrimdışı önbelleğe bildir
+    function cacheLoaded() {
+      if (!('serviceWorker' in navigator) || !performance.getEntriesByType) return;
+      var urls = performance.getEntriesByType('resource').map(function (e) { return e.name; })
+        .filter(function (u) { return u.indexOf(location.origin) === 0; });
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg.active) reg.active.postMessage({ type: 'cache', urls: urls });
+      });
+    }
+    window.addEventListener('flutter-first-frame', function () {
+      var s = document.getElementById('splash');
+      if (s) { s.classList.add('gizle'); setTimeout(function () { s.remove(); }, 400); }
+      cacheLoaded();
+      setTimeout(cacheLoaded, 6000); // sonradan yüklenen yazı tipleri vb.
+    });
+
+    // Çevrimdışı çalışma
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js'); });
+      // Yeni sürüm kurulunca bir kez yenile (eski sürümle açılmış sayfa güncellensin)
+      var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadController || reloaded) return;
+        reloaded = true;
+        location.reload();
+      });
+    }
+  })();
+  </script>
+</head>
+<body>
+  <div id="splash"><img src="icons/Icon-192.png" alt=""><span>Denge</span></div>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

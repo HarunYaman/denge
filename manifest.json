@@ -1,0 +1,21 @@
+{
+    "name": "Denge — Diyet, Kalori ve Adım",
+    "short_name": "Denge",
+    "id": "./",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "orientation": "portrait",
+    "background_color": "#F4F2EC",
+    "theme_color": "#F4F2EC",
+    "lang": "tr",
+    "description": "Diyet programı, kalori hesabı, adım takibi ve ev egzersizleri. Veriler yalnızca cihazında kalır.",
+    "categories": ["health", "fitness", "food"],
+    "prefer_related_applications": false,
+    "icons": [
+        { "src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png" },
+        { "src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png" },
+        { "src": "icons/Icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+        { "src": "icons/Icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+}
