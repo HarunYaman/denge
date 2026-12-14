@@ -151,6 +151,13 @@
     D.storeRemove = function (k) { return tx('readwrite', function (s) { s['delete'](k); }).then(function () { return true; }); };
     if (navigator.storage && navigator.storage.persist) { try { navigator.storage.persist(); } catch (e) {} }
 
+    // Adres çubuğundaki ?adim=… bilgisini temizle (yenileyince tekrar işlenmesin)
+    D.clearQuery = function () {
+      try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+    };
+    // shortcuts:// gibi adresleri gerçek dokunuşla aç
+    D.openUrl = function (url) { pending.push(function () { location.href = url; }); };
+
     // Yedek dosyası indir / seç
     D.download = function (name, text) {
       var url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));

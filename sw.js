@@ -1,5 +1,5 @@
 // Denge — çevrimdışı önbellek (tool/web_postbuild.py üretir, elle düzenleme)
-const CACHE = 'denge-3281daefe9d2';
+const CACHE = 'denge-6cffaa249f43';
 const SHELL = [
   "./",
   "index.html",
